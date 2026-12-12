@@ -521,7 +521,7 @@ async function main() {
   const draco = new DRACOLoader();
   draco.setDecoderPath('./vendor/draco/');
   loader.setDRACOLoader(draco);
-  const gltf = await loader.loadAsync('./deepseek-locomotion.glb?v=expr5');
+  const gltf = await loader.loadAsync('./deepseek-locomotion.glb?v=expr5big');
   draco.dispose();
 
   loading = false;

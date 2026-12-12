@@ -139,10 +139,10 @@ def face(name):
 
 
 def draw(name):
-    scale = 2.55
+    scale = 2.16
     svg = f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="-60 100 120 90" preserveAspectRatio="none">
     <defs>{defs}</defs><rect x="-60" y="100" width="120" height="90" fill="#fff1e8"/>
-    <g transform="translate(0 181) scale({1/scale}) translate(0 -504)">{face(name)}</g></svg>'''
+    <g transform="translate(0 184) scale({1/scale}) translate(0 -504)">{face(name)}</g></svg>'''
     png = cairosvg.svg2png(bytestring=svg.encode(),output_width=4096,output_height=4096)
     im = Image.open(BytesIO(png)).convert('RGB').resize((2048,2048),Image.Resampling.BOX)
     path = TMP/(name+'.webp')
