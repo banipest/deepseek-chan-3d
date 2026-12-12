@@ -10,7 +10,7 @@
   </a>
 </p>
 
-A 100% code-generated 3D anime chibi character (**DeepSeek-chan**) built procedurally with Blender Python (`bpy`) and Three.js, featuring an interactive vector-driven in-place locomotion prototype.
+A 100% code-generated 3D anime chibi character (**DeepSeek-chan**) built procedurally with Blender Python (`bpy`) and Three.js as a **3D modeling capability test for the newly released GPT-6.3 Astra**, featuring an interactive vector-driven in-place locomotion prototype.
 
 ## Highlights
 
@@ -31,7 +31,7 @@ A 100% code-generated 3D anime chibi character (**DeepSeek-chan**) built procedu
 | **Desktop** | Orbit Camera | Left or right mouse drag |
 | **Desktop** | Zoom In / Out | Mouse wheel |
 | **Desktop** | Reset Camera | Double-click |
-| **Mobile** | Walk / Run & Gaze | 1-finger touch & drag |
+| **Mobile** | Walk / Run & Gaze | 1-finger floating virtual joystick (touch & slide anywhere) |
 | **Mobile** | Zoom & Orbit | 2-finger pinch & drag |
 | **Mobile** | Reset Camera | Double-tap |
 
