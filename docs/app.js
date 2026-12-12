@@ -5,7 +5,7 @@ import { DRACOLoader } from './vendor/loaders/DRACOLoader.js';
 const smooth = T.MathUtils.smoothstep;
 const clamp = T.MathUtils.clamp;
 
-let dx = 0, dy = 0, vectorRadius = 1;
+let dx = 0, dy = 0;
 const JOY_RADIUS = 68;
 const joyEl = document.getElementById('joy');
 const joyRay = document.getElementById('joy-ray');
@@ -48,119 +48,315 @@ let targetElevation = DEFAULT_ELEVATION, elevation = DEFAULT_ELEVATION;
 let targetZoom = DEFAULT_ZOOM, zoom = DEFAULT_ZOOM;
 
 const pointers = new Map();
-let mouseDragging = false;
-let lastMouseX = 0, lastMouseY = 0;
-let lastPinchDist = 0, lastPinchMidX = 0, lastPinchMidY = 0;
-let lastTapTime = 0;
+const TAP_MS = 280, TAP_PX = 10;
+let pendingTap = null;
+let pick = () => null;
+let moveMouse = () => {};
+let lookX = 0, lookY = 0, hoverAzimuth = 0;
+let expression = '', started = 0, until = 0, turnSide = 1;
 
-function resetVector() { dx = dy = 0; hideJoy(); }
+// Wireframe Radial Emote Wheel (opened by double-click / double-tap on character)
+const wheelEl = document.getElementById('wheel');
+const wheelSectors = document.getElementById('wheel-sectors');
+const WHEEL_ITEMS = [
+  // Top (-90deg): happy (^ ^)
+  { id: 'happy', icon: 'M-10 1 Q-6 -6 -2 1 M2 1 Q6 -6 10 1 M-4 7 Q0 11 4 7' },
+  // Top-right (-18deg): shy (/// blush)
+  { id: 'shy', icon: 'M-10 4 L-6 -4 M-4 4 L0 -4 M2 4 L6 -4 M8 4 L12 -4' },
+  // Bottom-right (+54deg): pout (>< glare + )( mouth)
+  { id: 'pout', icon: 'M-10 -4 L-3 -1 M10 -4 L3 -1 M-3 5 Q-1 7 -3 9 M3 5 Q1 7 3 9' },
+  // Bottom-left (+126deg): cry (teardrop)
+  { id: 'cry', icon: 'M0 -10 Q8 0 6 6 A6 6 0 1 1 -6 6 Q-8 0 0 -10 Z' },
+  // Top-left (+198deg): shock (!)
+  { id: 'shock', icon: 'M0 -9 L0 2 M0 7 A1.2 1.2 0 1 0 0.01 7 Z' }
+];
+let wheelOpen = false;
+{
+  const NS = 'http://www.w3.org/2000/svg';
+  const R1 = 28, R2 = 92, RM = 60;
+  WHEEL_ITEMS.forEach((item, i) => {
+    const a0 = (-Math.PI / 2 - Math.PI / 5) + i * (Math.PI * 2 / 5);
+    const a1 = a0 + (Math.PI * 2 / 5);
+    const am = (a0 + a1) / 2;
+    const x0i = Math.cos(a0) * R1, y0i = Math.sin(a0) * R1;
+    const x0o = Math.cos(a0) * R2, y0o = Math.sin(a0) * R2;
+    const x1o = Math.cos(a1) * R2, y1o = Math.sin(a1) * R2;
+    const x1i = Math.cos(a1) * R1, y1i = Math.sin(a1) * R1;
+    const path = document.createElementNS(NS, 'path');
+    path.setAttribute('class', 'w-sector');
+    path.dataset.expr = item.id;
+    path.setAttribute('d', `M${x0i.toFixed(1)} ${y0i.toFixed(1)} L${x0o.toFixed(1)} ${y0o.toFixed(1)} A${R2} ${R2} 0 0 1 ${x1o.toFixed(1)} ${y1o.toFixed(1)} L${x1i.toFixed(1)} ${y1i.toFixed(1)} A${R1} ${R1} 0 0 0 ${x0i.toFixed(1)} ${y0i.toFixed(1)} Z`);
+    const icon = document.createElementNS(NS, 'path');
+    icon.setAttribute('class', 'w-icon');
+    icon.setAttribute('d', item.icon);
+    icon.setAttribute('transform', `translate(${(Math.cos(am) * RM).toFixed(1)} ${(Math.sin(am) * RM).toFixed(1)})`);
+    wheelSectors.append(path, icon);
+  });
+}
+function openWheel(x, y) {
+  const cx = clamp(x, 112, innerWidth - 112);
+  const cy = clamp(y, 112, innerHeight - 112);
+  wheelOpen = true;
+  resetVector();
+  wheelEl.style.transform = `translate3d(${cx}px, ${cy}px, 0) scale(1)`;
+  wheelEl.querySelectorAll('.w-sector').forEach(el => el.classList.toggle('sel', el.dataset.expr === expression));
+  wheelEl.classList.add('open');
+}
+function closeWheel() {
+  if (!wheelOpen) return;
+  wheelOpen = false;
+  wheelEl.classList.remove('open');
+  wheelEl.style.transform = 'translate3d(-999px, -999px, 0) scale(.86)';
+}
+wheelEl.addEventListener('pointerdown', e => {
+  e.stopPropagation();
+  const tgt = e.target.closest('[data-expr]');
+  if (tgt) {
+    const id = tgt.dataset.expr;
+    if (id) {
+      if (id === 'shy') turnSide = 1;
+      react(id, performance.now(), 6000);
+    } else {
+      react('', performance.now(), 0);
+    }
+  }
+  closeWheel();
+});
+
+function react(name, now = performance.now(), duration) {
+  expression = name;
+  started = now;
+  const def = { shock: 600, pout: 3500, cry: 3500, happy: 1800, shy: 3000 }[name] || 0;
+  until = now + (duration !== undefined ? duration : def);
+}
+function advance(now) {
+  if (expression === 'shock' && now >= until) react('pout', until);
+  if (expression && now >= until) react('', now);
+}
+function resetVector() { dx = dy = lookX = lookY = 0; hideJoy(); }
 function resetCamera() {
   targetAzimuth = DEFAULT_AZIMUTH;
   targetElevation = DEFAULT_ELEVATION;
   targetZoom = DEFAULT_ZOOM;
+  resetVector();
+}
+function clearTap() {
+  clearTimeout(pendingTap?.timer);
+  pendingTap = null;
+}
+function tap(p, time) {
+  // A double tap owns both contacts. Character double-tap opens the radial emote wheel; background resets camera.
+  if (pendingTap && pendingTap.type === p.type && time - pendingTap.time < TAP_MS &&
+      Math.hypot(p.x - pendingTap.x, p.y - pendingTap.y) < 25) {
+    clearTap();
+    if (p.hit || pendingTap.hit) openWheel(p.x, p.y);
+    else resetCamera();
+    return;
+  }
+  if (pendingTap) pendingTap.fire();
+  const wasPouting = expression === 'pout';
+  const fire = () => {
+    clearTap();
+    if (!p.hit) return;
+    if (wasPouting) react('cry');
+    else if (p.hit === 'face') {
+      turnSide = p.x < innerWidth / 2 ? 1 : -1;
+      react('shy');
+    } else if (p.hit === 'body') react('shock');
+  };
+  pendingTap = { ...p, time, fire, timer: setTimeout(fire, TAP_MS) };
+}
+
+function pinch(move) {
+  const [a, b] = [...pointers.values()];
+  const dist = Math.hypot(b.x - a.x, b.y - a.y);
+  const midX = (a.x + b.x) / 2, midY = (a.y + b.y) / 2;
+  if (move) {
+    if (pinch.dist > 10) targetZoom = clamp(targetZoom * dist / pinch.dist, 0.5, 3);
+    targetAzimuth -= (midX - pinch.x) * 0.008;
+    targetElevation = clamp(targetElevation + (midY - pinch.y) * 0.006, 0.04, 1.32);
+  }
+  Object.assign(pinch, { dist, x: midX, y: midY });
 }
 
 window.addEventListener('pointerdown', e => {
-  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, type: e.pointerType });
-
-  if (e.pointerType === 'mouse') {
-    mouseDragging = true;
-    lastMouseX = e.clientX;
-    lastMouseY = e.clientY;
-    return;
-  }
-
-  if (pointers.size === 1) {
-    const now = performance.now();
-    if (now - lastTapTime < 280) {
-      resetCamera();
-      lastTapTime = 0;
-    } else {
-      lastTapTime = now;
-    }
-    // Floating virtual joystick anchored at the initial touch point
-    showJoy(e.clientX, e.clientY);
-    dx = 0;
-    dy = 0;
-    vectorRadius = JOY_RADIUS;
-  } else if (pointers.size === 2) {
+  if (e.button !== 0) return;
+  if (wheelOpen) { closeWheel(); return; }
+  const { clientX: x, clientY: y, pointerType: type } = e;
+  const hit = pointers.size ? null : pick(x, y);
+  if (type === 'mouse' && hit) dx = dy = 0;
+  const p = { x, y, type, hit, ox: x, oy: y, time: e.timeStamp,
+    travel: 0, mode: 'pending', low: x, high: x, lastX: x, lastY: y };
+  pointers.set(e.pointerId, p);
+  if (e.isTrusted) e.target.setPointerCapture(e.pointerId);
+  if (pointers.size > 1) {
+    for (const q of pointers.values()) q.mode = 'pinch';
+    clearTap();
     resetVector();
-    const [a, b] = [...pointers.values()];
-    lastPinchDist = Math.hypot(b.x - a.x, b.y - a.y);
-    lastPinchMidX = (a.x + b.x) * 0.5;
-    lastPinchMidY = (a.y + b.y) * 0.5;
+    pinch(false);
+  } else if (type !== 'mouse') {
+    resetVector();
+    showJoy(x, y);
   }
 });
 
-window.addEventListener('pointermove', e => {
-  if (pointers.has(e.pointerId)) {
-    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, type: e.pointerType });
-  }
-
-  if (e.pointerType === 'mouse') {
-    if (mouseDragging) {
-      const mx = e.clientX - lastMouseX;
-      const my = e.clientY - lastMouseY;
-      lastMouseX = e.clientX;
-      lastMouseY = e.clientY;
-      targetAzimuth -= mx * 0.0075;
-      targetElevation = clamp(targetElevation + my * 0.006, 0.04, 1.32);
-    } else {
-      dx = e.clientX - innerWidth / 2;
-      dy = e.clientY - innerHeight / 2;
-      vectorRadius = Math.min(innerWidth, innerHeight) * 0.47;
-    }
-    return;
-  }
-
-  if (pointers.size === 1 && joyActive) {
-    dx = e.clientX - touchOriginX;
-    dy = e.clientY - touchOriginY;
-    vectorRadius = JOY_RADIUS;
+function drag(p) {
+  p.mode = 'drag';
+  if (p.type === 'mouse') {
+    targetAzimuth -= (p.x - p.lastX) * 0.0075;
+    targetElevation = clamp(targetElevation + (p.y - p.lastY) * 0.006, 0.04, 1.32);
+    p.lastX = p.x;
+    p.lastY = p.y;
+  } else {
+    dx = p.x - touchOriginX;
+    dy = p.y - touchOriginY;
     updateJoy(dx, dy);
-  } else if (pointers.size >= 2) {
-    const [a, b] = [...pointers.values()];
-    const dist = Math.hypot(b.x - a.x, b.y - a.y);
-    const midX = (a.x + b.x) * 0.5;
-    const midY = (a.y + b.y) * 0.5;
-    if (lastPinchDist > 10) {
-      targetZoom = clamp(targetZoom * (dist / lastPinchDist), 0.5, 3.0);
-    }
-    targetAzimuth -= (midX - lastPinchMidX) * 0.008;
-    targetElevation = clamp(targetElevation + (midY - lastPinchMidY) * 0.006, 0.04, 1.32);
-    lastPinchDist = dist;
-    lastPinchMidX = midX;
-    lastPinchMidY = midY;
-  }
-});
-
-function releasePointer(e) {
-  pointers.delete(e.pointerId);
-  if (e.pointerType === 'mouse') {
-    mouseDragging = false;
-  } else if (pointers.size === 0) {
-    resetVector();
-  } else if (pointers.size === 1) {
-    lastPinchDist = 0;
   }
 }
 
+function move(p, e) {
+  p.x = e.clientX;
+  p.y = e.clientY;
+  const vy = Math.abs(p.y - p.oy);
+  p.travel = Math.max(p.travel, Math.hypot(p.x - p.ox, vy));
+  if (pointers.size >= 2) return pinch(true);
+  if (p.mode === 'pinch' || p.travel < TAP_PX) return;
+
+  if (p.mode === 'pat') {
+    if (vy < 40 && Math.abs(p.x - p.ox) < 108) {
+      if (expression === 'happy') until = performance.now() + 1800;
+      else react('happy');
+    }
+    return;
+  }
+  if (p.mode === 'pending' && p.hit === 'crown' && vy < 24 && vy < 0.7 * p.travel && e.timeStamp - p.time < 650) {
+    // Buffer only a short horizontal stroke. Commit one-way motion to orbit/joystick.
+    p.low = Math.min(p.low, p.x);
+    p.high = Math.max(p.high, p.x);
+    if (p.high - p.low <= 82) {
+      const reverse = (p.high - p.ox >= 15 && p.high - p.x >= 10) ||
+        (p.ox - p.low >= 15 && p.x - p.low >= 10);
+      if (reverse) {
+        p.mode = 'pat';
+        clearTap();
+        resetVector();
+        react('happy');
+      } else if (!p.timer) {
+        p.timer = setTimeout(() => { if (p.mode === 'pending') drag(p); }, 400);
+      }
+      return;
+    }
+  }
+  drag(p);
+}
+
+window.addEventListener('pointermove', e => {
+  const p = pointers.get(e.pointerId);
+  if (p) move(p, e);
+  else if (!pointers.size && e.pointerType === 'mouse') moveMouse(e.clientX, e.clientY);
+});
+
+function releasePointer(e) {
+  const p = pointers.get(e.pointerId);
+  if (!p) return;
+  if (e.type === 'pointerup' && p.mode !== 'pinch') {
+    move(p, e);
+    if (p.mode === 'pending' && p.travel < TAP_PX && e.timeStamp - p.time < TAP_MS) {
+      tap(p, e.timeStamp);
+    } else if (p.mode === 'pending' && p.travel >= TAP_PX) drag(p);
+  }
+  clearTimeout(p.timer);
+  pointers.delete(e.pointerId);
+  if (pointers.size >= 2) pinch(false);
+  if (p.type !== 'mouse' && !pointers.size) resetVector();
+}
+function cancelAll() {
+  clearTap();
+  for (const p of pointers.values()) clearTimeout(p.timer);
+  pointers.clear();
+  resetVector();
+}
 window.addEventListener('pointerup', releasePointer);
 window.addEventListener('pointercancel', releasePointer);
-window.addEventListener('blur', () => { pointers.clear(); mouseDragging = false; resetVector(); });
+window.addEventListener('blur', cancelAll);
+document.addEventListener('visibilitychange', cancelAll);
 document.documentElement.addEventListener('pointerleave', e => {
-  if (e.pointerType === 'mouse' && !mouseDragging) resetVector();
+  if (e.pointerType === 'mouse' && !pointers.size) resetVector();
 });
-document.addEventListener('visibilitychange', () => { pointers.clear(); mouseDragging = false; resetVector(); });
-
 window.addEventListener('wheel', e => {
   e.preventDefault();
-  const factor = Math.exp(-e.deltaY * 0.0012);
-  targetZoom = clamp(targetZoom * factor, 0.5, 3.0);
+  targetZoom = clamp(targetZoom * Math.exp(-e.deltaY * 0.0012), 0.5, 3);
 }, { passive: false });
-
-window.addEventListener('dblclick', resetCamera);
+// Touch browsers may synthesize a second mouse double-click after our tap window.
+window.addEventListener('dblclick', e => {
+  if (e.sourceCapabilities?.firesTouchEvents || pendingTap?.type === 'touch') return;
+  clearTap();
+  const hit = pick(e.clientX, e.clientY);
+  if (hit) openWheel(e.clientX, e.clientY);
+  else resetCamera();
+});
 window.addEventListener('contextmenu', e => e.preventDefault());
+
+// Split the merged Draco mesh into small bind-space batches for picking only.
+// Rigid parts follow their exact bone. Flowing hair uses the dominant joint.
+function createPicker(model, camera, head) {
+  const ray = new T.Raycaster();
+  const batches = [];
+  const v = new T.Vector3();
+  model.traverse(mesh => {
+    if (!mesh.isSkinnedMesh || mesh.material.name === '191c3b') return;
+    const { index, attributes: { position, skinIndex, skinWeight } } = mesh.geometry;
+    const groups = new Map();
+    for (let i = 0; i < index.count; i += 3) {
+      const a = index.getX(i);
+      const joint = skinWeight.getY(a) > skinWeight.getX(a) ? skinIndex.getY(a) : skinIndex.getX(a);
+      v.fromBufferAttribute(position, a);
+      const key = joint + 32 * (Math.floor(v.x / 32) + 16 * Math.floor(v.y / 32));
+      let batch = groups.get(key);
+      if (!batch) {
+        batch = { joint, indices: [], box: new T.Box3() };
+        groups.set(key, batch);
+      }
+      for (let j = i; j < i + 3; j++) {
+        const k = index.getX(j);
+        batch.indices.push(k);
+        batch.box.expandByPoint(v.fromBufferAttribute(position, k));
+      }
+    }
+    for (const { joint, indices, box } of groups.values()) {
+      const g = new T.BufferGeometry();
+      g.setAttribute('position', position);
+      g.setIndex(indices);
+      g.boundingBox = box;
+      g.boundingSphere = box.getBoundingSphere(new T.Sphere());
+      const part = new T.Mesh(g, mesh.material);
+      const bone = mesh.skeleton.bones[joint];
+      const inverse = mesh.skeleton.boneInverses[joint].clone().multiply(mesh.bindMatrix);
+      batches.push({ part, bone, inverse, mesh });
+    }
+  });
+  return (x, y) => {
+    ray.setFromCamera({ x: 2 * x / innerWidth - 1, y: 1 - 2 * y / innerHeight }, camera);
+    const hits = [];
+    let closest = Infinity, zone = null;
+    for (const { part, bone, inverse, mesh } of batches) {
+      if (!mesh.visible) continue;
+      part.matrixWorld.multiplyMatrices(bone.matrixWorld, inverse);
+      hits.length = 0;
+      part.raycast(ray, hits);
+      for (const hit of hits) {
+        if (hit.distance >= closest) continue;
+        closest = hit.distance;
+        const height = bone.worldToLocal(hit.point).y;
+        if (['face', 'Eyelashes'].includes(mesh.material.name)) zone = 'face';
+        else if (bone.name === 'Sprout' || (bone === head && height > 65)) zone = 'crown';
+        else if (['Body', 'Skirt', 'Tail'].includes(bone.name)) zone = 'body';
+        else zone = 'other';
+      }
+    }
+    return zone;
+  };
+}
 
 function makeCircleLine(radius, segments, color, opacity, dashed = false) {
   const pts = [];
@@ -317,7 +513,7 @@ async function main() {
   const draco = new DRACOLoader();
   draco.setDecoderPath('./vendor/draco/');
   loader.setDRACOLoader(draco);
-  const gltf = await loader.loadAsync('./deepseek-locomotion.glb?v=clean');
+  const gltf = await loader.loadAsync('./deepseek-locomotion.glb?v=expr5');
   draco.dispose();
 
   loading = false;
@@ -328,13 +524,18 @@ async function main() {
   const model = gltf.scene;
   scene.add(model);
 
-  const lids = await gltf.parser.loadImageSource(gltf.parser.json.extras.lids, gltf.parser.textureLoader);
-  lids.colorSpace = T.SRGBColorSpace;
-  lids.flipY = false;
+  const faces = {};
+  await Promise.all(Object.entries(gltf.parser.json.extras).map(async ([name, index]) => {
+    const map = await gltf.parser.loadImageSource(index, gltf.parser.textureLoader);
+    map.colorSpace = T.SRGBColorSpace;
+    map.flipY = false;
+    map.name = name;
+    faces[name] = map;
+  }));
+  const lids = faces.lids;
+  let face, baseMap, lashes;
 
   const blink = model.getObjectByName('Blink');
-  let headBone = null;
-  model.traverse(o => { if (o.isBone && o.name === 'Head') headBone = o; });
   const amount = { value: 0 };
   const gaze = { value: new T.Vector2(0, 0) };
 
@@ -342,6 +543,8 @@ async function main() {
     if (!o.isMesh) return;
     const m = o.material, name = m.name;
     m.side = T.FrontSide;
+    if (name === 'face') { face = m; baseMap = m.map; }
+    if (name === 'Eyelashes') { lashes = o; return; }
     if (name === '191c3b') return;
     m.customProgramCacheKey = () => name;
     m.onBeforeCompile = shader => {
@@ -350,12 +553,12 @@ async function main() {
         shader.fragmentShader = 'uniform sampler2D lids; uniform float blink; uniform vec2 gaze;\n' + shader.fragmentShader.replace(
           '#include <map_fragment>',
           `vec2 fuv = vMapUv;
-          vec4 baseCol = texture2D(map, fuv);
+          vec4 baseCol = texture2D(map, fuv, -0.42);
           float ax = abs(fuv.x - 0.5);
           float inEyeX = step(0.103, ax) * step(ax, 0.345);
           float inEyeY = step(0.478, fuv.y) * step(fuv.y, 0.719);
           float inEye = inEyeX * inEyeY;
-          if (inEye > 0.5 && blink < 0.99) {
+          if (inEye > 0.5 && blink < 0.99 && dot(gaze,gaze) > 0.000001) {
             float topMask = smoothstep(0.476, 0.502, fuv.y);
             float sideMask = smoothstep(0.350, 0.328, ax) * smoothstep(0.098, 0.120, ax);
             float botMask = smoothstep(0.724, 0.704, fuv.y);
@@ -365,7 +568,7 @@ async function main() {
             float sx = clamp(abs(suv.x - 0.5), 0.110, 0.338);
             suv.x = 0.5 + sign(suv.x - 0.5) * sx;
             suv.y = clamp(suv.y, 0.484, 0.714);
-            vec4 eyeCol = texture2D(map, suv);
+            vec4 eyeCol = texture2D(map, suv, -0.42);
             baseCol = mix(baseCol, eyeCol, mask);
           }
           diffuseColor *= mix(baseCol, texture2D(lids, fuv), blink);`
@@ -392,6 +595,83 @@ async function main() {
     mixer.clipAction(T.AnimationClip.findByName(gltf.animations, name)).play()
   );
 
+  const head = blink.parent;
+  const body = model.getObjectByName('Body');
+  const tail = model.getObjectByName('Tail');
+  const bones = [head, body, tail];
+  const rest = bones.map(b => b.quaternion.clone());
+  const bodyPos = body.position.clone();
+  const cross = new T.BufferGeometry().setFromPoints([
+    new T.Vector3(-1, 0, 0), new T.Vector3(1, 0, 0),
+    new T.Vector3(0, -1, 0), new T.Vector3(0, 1, 0)
+  ]);
+  const sparkOrigin = new T.Vector3();
+  const sparks = Array.from({ length: 4 }, () => {
+    const line = new T.LineSegments(cross, new T.LineBasicMaterial({
+      color: 0x2658d4, transparent: true, depthWrite: false
+    }));
+    scene.add(line);
+    return line;
+  });
+
+  function pose(now) {
+    advance(now);
+    const t = (now - started) / 1000;
+    const fade = smooth(t, 0, 0.16) * smooth((until - now) / 1000, 0, 0.32);
+    const nod = Math.sin(t * 7);
+    if (expression === 'happy') {
+      head.rotation.z += fade * (0.105 + 0.04 * nod);
+      head.rotation.x += fade * (0.055 + 0.065 * nod);
+      tail.rotation.y += fade * 0.36 * Math.sin(t * 9);
+      tail.rotation.x += fade * 0.14 * nod;
+    } else if (expression === 'shy') {
+      head.rotation.y += turnSide * 0.26 * fade;
+      head.rotation.x += 0.075 * fade;
+      head.rotation.z -= turnSide * 0.04 * fade;
+    } else if (expression === 'shock') {
+      const recoil = Math.sin(12 * t) * Math.exp(-6 * t);
+      body.position.y += 8 * recoil;
+      body.rotation.x -= 0.12 * recoil;
+      head.rotation.x -= 0.19 * recoil;
+      tail.rotation.x -= 0.35 * recoil;
+    } else if (expression === 'pout') {
+      head.rotation.x += 0.045 * fade;
+      head.rotation.z -= 0.035 * fade;
+    } else if (expression === 'cry') {
+      const sniff = Math.pow(Math.max(0, Math.sin(10 * t)), 4);
+      body.position.y -= (3.6 - sniff) * fade;
+      body.rotation.x += 0.06 * fade;
+      head.rotation.x += (0.055 - 0.04 * sniff) * fade;
+      head.rotation.z += 0.022 * Math.sin(12 * t) * fade;
+    }
+    if (expression === 'happy') head.getWorldPosition(sparkOrigin);
+    for (let i = 0; i < sparks.length; i++) {
+      const spark = sparks[i], u = (t - i * 0.115) / 0.88;
+      spark.visible = expression === 'happy' && u > 0 && u < 1;
+      if (!spark.visible) continue;
+      const side = i % 2 ? 1 : -1;
+      spark.position.set(side * (82 + 14 * u - 18 * (i >> 1)), 84 + 29 * u + 30 * (i >> 1), 92);
+      spark.position.applyQuaternion(camera.quaternion).add(sparkOrigin);
+      spark.quaternion.copy(camera.quaternion);
+      spark.scale.setScalar((i % 3 ? 5 : 7) * Math.sin(Math.PI * u));
+      spark.material.opacity = 0.75 * Math.sin(Math.PI * u);
+    }
+    face.map = faces[expression] || baseMap;
+    amount.value = expression ? 0 : clamp(blink.position.x, 0, 1);
+    lashes.visible = !expression && amount.value < 0.35;
+    if (expression) gaze.value.set(0, 0);
+  }
+
+  pick = createPicker(model, camera, head);
+  moveMouse = (x, y) => {
+    hoverAzimuth = azimuth;
+    lookX = x - innerWidth / 2;
+    lookY = y - innerHeight / 2;
+    // Keep a hovered cheek still and available for tapping.
+    if (pick(x, y)) dx = dy = 0;
+    else { dx = lookX; dy = lookY; }
+  };
+
   let previous = performance.now(), strength = 0, phase = 0, yaw = 0, target = 0;
   let gazeX = 0, gazeY = 0, headYaw = 0, headPitch = 0;
 
@@ -409,10 +689,10 @@ async function main() {
     const radius = joyActive ? JOY_RADIUS : Math.min(innerWidth, innerHeight) * 0.47;
     const dead = joyActive ? 0.16 : 0.10;
     const input = clamp((r / radius - dead) / (1 - dead), 0, 1);
-    if (input > 0) target = azimuth + Math.atan2(dx, dy);
+    if (input > 0) target = (joyActive ? azimuth : hoverAzimuth) + Math.atan2(dx, dy);
 
     strength += (input - strength) * (1 - Math.exp(-10 * dt));
-    if (strength < 0.002) target = azimuth;
+    if (!input && strength < 0.002) target = 0;
 
     const gap = target - yaw;
     const turnDelta = Math.atan2(Math.sin(gap), Math.cos(gap));
@@ -433,13 +713,18 @@ async function main() {
       action.time = phase * action.getClip().duration;
     }
 
+    // Undo procedural offsets even when the mixer skips an unchanged key.
+    bones.forEach((bone, i) => bone.quaternion.copy(rest[i]));
+    body.position.copy(bodyPos);
     mixer.update(dt);
+    bones.forEach((bone, i) => rest[i].copy(bone.quaternion));
+    bodyPos.copy(body.position);
 
     const gazeScaleX = joyActive ? JOY_RADIUS : Math.max(1, innerWidth * 0.42);
     const gazeScaleY = joyActive ? JOY_RADIUS : Math.max(1, innerHeight * 0.42);
-    const nx = clamp(dx / gazeScaleX, -1, 1);
-    const ny = clamp(dy / gazeScaleY, -1, 1);
-    const hasPointer = (dx !== 0 || dy !== 0);
+    const nx = clamp((joyActive ? dx : lookX) / gazeScaleX, -1, 1);
+    const ny = clamp((joyActive ? dy : lookY) / gazeScaleY, -1, 1);
+    const hasPointer = (nx !== 0 || ny !== 0);
     const idleLookX = hasPointer ? nx : 0;
     const idleLookY = hasPointer ? ny : 0;
     const moveLeadX = clamp(turnDelta * 0.9, -0.75, 0.75);
@@ -457,12 +742,9 @@ async function main() {
     const headEase = 1 - Math.exp(-8 * dt);
     headYaw += (tgtHeadYaw - headYaw) * headEase;
     headPitch += (tgtHeadPitch - headPitch) * headEase;
-    if (headBone) {
-      headBone.rotation.y += headYaw;
-      headBone.rotation.x += headPitch;
-    }
-
-    amount.value = clamp(blink.position.x, 0, 1);
+    head.rotation.y += headYaw;
+    head.rotation.x += headPitch;
+    pose(now);
 
     const distance = (dt * cycles * moving * (68 + 72 * running)) / 72;
     offset.x += distance * Math.sin(yaw);

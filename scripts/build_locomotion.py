@@ -1,5 +1,5 @@
 """blender -b -P scripts/build_locomotion.py -- ../work-eyes/out/model-v3-eyes.blend"""
-import bpy as b, sys, json, struct, shutil
+import bpy as b, sys, json, struct, shutil, subprocess
 from pathlib import Path
 from math import pi, sin, cos, atan2, acos, hypot
 from mathutils import Vector, Euler
@@ -75,6 +75,7 @@ face=b.data.materials['face']
 nodes=face.node_tree.nodes
 tex=next(n for n in nodes if n.type=='TEX_IMAGE')
 src=tex.image
+facebytes=bytes(src.packed_file.data)
 w,h=src.size
 pixels=np.empty(w*h*4,'f')
 src.pixels.foreach_get(pixels)
@@ -124,48 +125,6 @@ for name,N in [('Idle',120),('Walk',28),('Run',18)]:
         f=k+1
         t=2*pi*(k%N)/N
         c=cos(2*t)
-        if name in ('Fall','GetUp','Poke','Headpat'):
-            def ease(*keys):
-                for (a,v),(b,w) in zip(keys,keys[1:]):
-                    if k<=b:
-                        u=(k-a)/(b-a)
-                        return v+(w-v)*u*u*(3-2*u)
-                return keys[-1][1]
-            pat=name=='Headpat'
-            poke=name=='Poke'
-            fall=name=='Fall'
-            sit=kick=jump=flinch=shake=nod=wag=turn=0
-            if fall:
-                sit=ease((0,0),(6,0),(16,1),(20,.86),(25,1))
-                jump=ease((0,0),(5,9),(10,0))
-                flinch=ease((0,0),(4,1),(12,.5),(17,-.48),(23,.18),(31,0))
-                kick=ease((0,0),(8,.42),(15,.16),(19,.28),(26,0))
-            elif name=='GetUp':
-                sit=ease((0,1),(17,1),(34,0))
-                shake=sin(k*1.7)*ease((0,0),(4,1),(14,0))
-                flinch=ease((0,0),(6,-.21),(12,0),(21,-.64),(33,.15),(43,0))
-            elif poke:
-                jump=ease((0,0),(5,15),(11,0))
-                flinch=ease((0,0),(3,.78),(10,-.27),(17,0))
-                turn=ease((0,0),(5,.6),(10,.44),(17,0))
-            else:
-                nod=.15*sin(t)+.055
-                wag=sin(2*t)
-            pose('Root',loc=(shake,32*sit,.68-42.5*sit+jump+10*sit*(1-sit)))
-            pose('Body',-.16*flinch,.04*shake+.18*nod,.009,loc=(0,0,-9*sit+0.55*shake+1.1*wag))
-            pose('Head',-.014*sin(.6)-.13*flinch+.07*shake+.06*wag,.033*sin(.5)+nod,turn+.06*shake)
-            pose('Hair',.19*flinch,-.18*.094*sin(1)-nod*.28,0,scale=1-.32*sit)
-            pose('Sprout',-.18*.18*sin(1)+.35*flinch,.6*nod,0)
-            pose('Tail',-.18*.16*sin(.7)+.22*sit+.14*wag+.18*flinch,0,-.18*.23*sin(.8)+.43*wag-.28*sit,loc=(0,0,18*sit))
-            pose('Skirt',-.032*.18-.032*flinch,-.045*.18*sin(.6),-.09*.18*cos(.3),loc=(0,0,.594+2*abs(flinch)),scale=1-.4*sit)
-            for j in (-1,1):
-                a=str(j)
-                pose('Arm'+a,.025*j+.78*flinch+.12*sit,-j*(.12+.48*abs(flinch)+.07*sit),0,scale=1+.31*sit)
-                angle=-acos(1-.99*sit)-kick
-                pose('Thigh'+a,angle,-j*.14*sit)
-                pose('Shin'+a,.06*sit)
-                pose('Shoe'+a,-angle-.96*sit)
-            continue
         dz=(-1.4+3.2*c if run else -1.6-1.45*c) if move else 0
         pose('Root',loc=((2.1 if move else .45)*sin(t),0,(1.22 if run else .68)+dz))
         lean=.174 if run else .046 if move else .009*sin(t)
@@ -196,7 +155,7 @@ for name,N in [('Idle',120),('Walk',28),('Run',18)]:
             for bag in strip.channelbags:
                 for curve in bag.fcurves:
                     for point in curve.keyframe_points:point.interpolation='LINEAR'
-                    if name in ('Idle','Walk','Run','Headpat'):curve.modifiers.new('CYCLES')
+                    curve.modifiers.new('CYCLES')
     print(name,action.frame_range[:],flush=True)
 
 # Sample evaluated meshes, including outlines, on every frame.
@@ -228,13 +187,8 @@ for name,action in actions.items():
             worst=max(worst,float((lengths/np.maximum(.1,rest)).max()))
     delta=max(abs(coords[o]-first[o]).max() for o in meshes)
     print('CHECK',name,'ground min/max',min(ground),max(ground),'loop',delta,'hair stretch',worst,flush=True)
-    if name in ('Idle','Walk','Run','Headpat'):assert delta<.001
+    assert delta<.001
     assert min(ground)>=0, (name,min(ground))
-    if name=='Idle':neutral=first
-    if name=='Fall':seated=coords
-    if name=='GetUp':
-        for a,bx in [(first,seated),(coords,neutral)]:
-            assert max(abs(a[o]-bx[o]).max() for o in meshes)<.001
 rig.animation_data.action=actions['Idle']
 s.frame_start=1
 s.frame_end=120
@@ -253,7 +207,15 @@ for m in b.data.materials:
     tree.links.new(bs.outputs[0],next(n for n in ns if n.type=='OUTPUT_MATERIAL').inputs[0])
 rig.select_set(False)
 b.context.view_layer.objects.active=b.data.objects['Head']
+# Keep lashes independently hideable, but reuse the original face image.
+lashes=face.copy()
+lashes.name='Eyelashes'
+for o in meshes:
+    if o.name.startswith('Eyelash'):
+        o.data.materials[0]=lashes
 b.ops.object.join()
+b.context.view_layer.objects.active.name='Character'
+b.context.view_layer.objects.active.data.name='Character'
 rig.select_set(True)
 b.context.view_layer.objects.active=rig
 path=out/'deepseek-locomotion.glb'
@@ -271,10 +233,32 @@ for m in g['materials']:
     m['doubleSided']=False
     m['extensions']={'KHR_materials_unlit':{}}
 g.setdefault('extensionsUsed',[]).append('KHR_materials_unlit')
-g['extras']={'lids':len(g['images'])}
-g['images'].append(dict(name='Lids',mimeType='image/png',bufferView=len(g['bufferViews'])))
-g['bufferViews'].append(dict(buffer=0,byteOffset=len(binary),byteLength=len(lidbytes)))
-binary+=lidbytes+b'\0'*(-len(lidbytes)%4)
+g['extras']={}
+# Use the system Pillow WebP encoder because Blender's quality setting is lossy.
+def lossless(png):
+    return subprocess.run(['python3','-c',
+    'import sys,io;from PIL import Image;Image.open(io.BytesIO(sys.stdin.buffer.read())).convert("RGB").save(sys.stdout.buffer,"WEBP",lossless=True,method=6)'],
+        input=png,stdout=subprocess.PIPE,check=True).stdout
+lidbytes=lossless(lidbytes)
+# Keep the base face lossless as well and adjust subsequent buffer offsets.
+base=lossless(facebytes)
+view=g['bufferViews'][next(i for i in g['images'] if i['name']=='face')['bufferView']]
+start=view['byteOffset']
+old=(view['byteLength']+3)//4*4
+padded=base+b'\0'*(-len(base)%4)
+binary=binary[:start]+padded+binary[start+old:]
+view['byteLength']=len(base)
+for other in g['bufferViews']:
+    if other.get('byteOffset',0)>start:
+        other['byteOffset']+=len(padded)-old
+for key in ('lids','shock','cry','pout','happy','shy'):
+    payload=lidbytes if key=='lids' else (root/'tmp'/(key+'.webp')).read_bytes()
+    assert payload[8:16]==b'WEBPVP8L'
+    g['extras'][key]=len(g['images'])
+    g['images'].append(dict(name=key,mimeType='image/webp',bufferView=len(g['bufferViews'])))
+    g['bufferViews'].append(dict(buffer=0,byteOffset=len(binary),byteLength=len(payload)))
+    binary+=payload+b'\0'*(-len(payload)%4)
+assert 'Eyelashes' in [m['name'] for m in g['materials']]
 g['buffers'][0]['byteLength']=len(binary)
 data=json.dumps(g,separators=(',',':')).encode()
 data+=b' '*(-len(data)%4)
