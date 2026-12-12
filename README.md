@@ -4,6 +4,12 @@
 
 **Live Demo:** https://banipest.github.io/deepseek-chan-3d/
 
+<p align="center">
+  <a href="https://banipest.github.io/deepseek-chan-3d/">
+    <img src="assets/hero.webp" alt="DeepSeek-chan 3D Motion Demo" width="520" />
+  </a>
+</p>
+
 A 100% code-generated 3D anime chibi character (**DeepSeek-chan**) built procedurally with Blender Python (`bpy`) and Three.js, featuring an interactive vector-driven in-place locomotion prototype.
 
 ## Highlights

@@ -4,6 +4,12 @@
 
 **라이브 체험:** https://banipest.github.io/deepseek-chan-3d/
 
+<p align="center">
+  <a href="https://banipest.github.io/deepseek-chan-3d/">
+    <img src="assets/hero.webp" alt="딥시크쨩 3D 모션 데모" width="520" />
+  </a>
+</p>
+
 Blender Python(`bpy`)과 Three.js만으로 **100% 코드로 제작한 3D 애니 치비 캐릭터(딥시크쨩)**와 중심 벡터 기반 제자리 걷기·뛰기 인터랙티브 프로토타입입니다.
 
 ## 주요 특징

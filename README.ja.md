@@ -4,6 +4,12 @@
 
 **ライブデモ:** https://banipest.github.io/deepseek-chan-3d/
 
+<p align="center">
+  <a href="https://banipest.github.io/deepseek-chan-3d/">
+    <img src="assets/hero.webp" alt="DeepSeekちゃん 3D モーションデモ" width="520" />
+  </a>
+</p>
+
 Blender Python（`bpy`）と Three.js のみで **100% コード生成した 3D アニメちびキャラ（DeepSeekちゃん）** と、画面中心からのベクトルに連動するその場移動インタラクティブ・プロトタイプです。
 
 ## 主な特徴

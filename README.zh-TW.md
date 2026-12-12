@@ -4,6 +4,12 @@
 
 **線上體驗：** https://banipest.github.io/deepseek-chan-3d/
 
+<p align="center">
+  <a href="https://banipest.github.io/deepseek-chan-3d/">
+    <img src="assets/hero.webp" alt="DeepSeek醬 3D 動作展示" width="520" />
+  </a>
+</p>
+
 完全透過 Blender Python（`bpy`）與 Three.js **純程式碼生成的 3D 日系 Q 版角色（DeepSeek醬）**，以及依據畫面中心向量即時切換原地行走／奔跑的互動原型。
 
 ## 核心特色
