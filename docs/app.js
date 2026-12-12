@@ -48,7 +48,7 @@ let targetElevation = DEFAULT_ELEVATION, elevation = DEFAULT_ELEVATION;
 let targetZoom = DEFAULT_ZOOM, zoom = DEFAULT_ZOOM;
 
 const pointers = new Map();
-const TAP_MS = 280, TAP_PX = 10;
+const TAP_MS = 320, TAP_PX = 18, DBL_MS = 420, DBL_PX = 56;
 let pendingTap = null;
 let pick = () => null;
 let moveMouse = () => {};
@@ -144,12 +144,20 @@ function clearTap() {
   clearTimeout(pendingTap?.timer);
   pendingTap = null;
 }
+function nearCharacter(x, y) {
+  const rx = Math.min(innerWidth, innerHeight) * 0.24 * clamp(zoom, 0.7, 2.2);
+  const ry = Math.min(innerWidth, innerHeight) * 0.34 * clamp(zoom, 0.7, 2.2);
+  const nx = (x - innerWidth / 2) / rx;
+  const ny = (y - innerHeight / 2) / ry;
+  return nx * nx + ny * ny <= 1;
+}
 function tap(p, time) {
-  // A double tap owns both contacts. Character double-tap opens the radial emote wheel; background resets camera.
-  if (pendingTap && pendingTap.type === p.type && time - pendingTap.time < TAP_MS &&
-      Math.hypot(p.x - pendingTap.x, p.y - pendingTap.y) < 25) {
+  // A double tap owns both contacts. Double-tap on/near character opens the radial emote wheel; empty edge resets camera.
+  if (pendingTap && pendingTap.type === p.type && time - pendingTap.time < DBL_MS &&
+      Math.hypot(p.x - pendingTap.x, p.y - pendingTap.y) < DBL_PX) {
+    const onChar = !!(p.hit || pendingTap.hit || nearCharacter(p.x, p.y));
     clearTap();
-    if (p.hit || pendingTap.hit) openWheel(p.x, p.y);
+    if (onChar) openWheel(p.x, p.y);
     else resetCamera();
     return;
   }
@@ -164,7 +172,7 @@ function tap(p, time) {
       react('shy');
     } else if (p.hit === 'body') react('shock');
   };
-  pendingTap = { ...p, time, fire, timer: setTimeout(fire, TAP_MS) };
+  pendingTap = { ...p, time, fire, timer: setTimeout(fire, DBL_MS) };
 }
 
 function pinch(move) {
@@ -292,7 +300,7 @@ window.addEventListener('dblclick', e => {
   if (e.sourceCapabilities?.firesTouchEvents || pendingTap?.type === 'touch') return;
   clearTap();
   const hit = pick(e.clientX, e.clientY);
-  if (hit) openWheel(e.clientX, e.clientY);
+  if (hit || nearCharacter(e.clientX, e.clientY)) openWheel(e.clientX, e.clientY);
   else resetCamera();
 });
 window.addEventListener('contextmenu', e => e.preventDefault());
