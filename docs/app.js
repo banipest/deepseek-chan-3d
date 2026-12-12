@@ -5,7 +5,37 @@ import { DRACOLoader } from './vendor/loaders/DRACOLoader.js';
 const smooth = T.MathUtils.smoothstep;
 const clamp = T.MathUtils.clamp;
 
-let dx = 0, dy = 0;
+let dx = 0, dy = 0, vectorRadius = 1;
+const JOY_RADIUS = 68;
+const joyEl = document.getElementById('joy');
+const joyRay = document.getElementById('joy-ray');
+const joyKnob = document.getElementById('joy-knob');
+let touchOriginX = 0, touchOriginY = 0, joyActive = false;
+
+function showJoy(ox, oy) {
+  joyActive = true;
+  touchOriginX = ox;
+  touchOriginY = oy;
+  joyEl.style.transform = `translate3d(${ox}px, ${oy}px, 0)`;
+  joyRay.setAttribute('x2', '0');
+  joyRay.setAttribute('y2', '0');
+  joyKnob.setAttribute('cx', '0');
+  joyKnob.setAttribute('cy', '0');
+  joyEl.classList.add('active');
+}
+function updateJoy(vx, vy) {
+  const len = Math.hypot(vx, vy);
+  const k = len > JOY_RADIUS ? JOY_RADIUS / len : 1;
+  const kx = vx * k, ky = vy * k;
+  joyRay.setAttribute('x2', kx.toFixed(1));
+  joyRay.setAttribute('y2', ky.toFixed(1));
+  joyKnob.setAttribute('cx', kx.toFixed(1));
+  joyKnob.setAttribute('cy', ky.toFixed(1));
+}
+function hideJoy() {
+  joyActive = false;
+  joyEl.classList.remove('active');
+}
 
 const DEFAULT_AZIMUTH = 0;
 const DEFAULT_ELEVATION = 0.14;
@@ -23,7 +53,7 @@ let lastMouseX = 0, lastMouseY = 0;
 let lastPinchDist = 0, lastPinchMidX = 0, lastPinchMidY = 0;
 let lastTapTime = 0;
 
-function resetVector() { dx = dy = 0; }
+function resetVector() { dx = dy = 0; hideJoy(); }
 function resetCamera() {
   targetAzimuth = DEFAULT_AZIMUTH;
   targetElevation = DEFAULT_ELEVATION;
@@ -48,8 +78,11 @@ window.addEventListener('pointerdown', e => {
     } else {
       lastTapTime = now;
     }
-    dx = e.clientX - innerWidth / 2;
-    dy = e.clientY - innerHeight / 2;
+    // Floating virtual joystick anchored at the initial touch point
+    showJoy(e.clientX, e.clientY);
+    dx = 0;
+    dy = 0;
+    vectorRadius = JOY_RADIUS;
   } else if (pointers.size === 2) {
     resetVector();
     const [a, b] = [...pointers.values()];
@@ -75,13 +108,16 @@ window.addEventListener('pointermove', e => {
     } else {
       dx = e.clientX - innerWidth / 2;
       dy = e.clientY - innerHeight / 2;
+      vectorRadius = Math.min(innerWidth, innerHeight) * 0.47;
     }
     return;
   }
 
-  if (pointers.size === 1) {
-    dx = e.clientX - innerWidth / 2;
-    dy = e.clientY - innerHeight / 2;
+  if (pointers.size === 1 && joyActive) {
+    dx = e.clientX - touchOriginX;
+    dy = e.clientY - touchOriginY;
+    vectorRadius = JOY_RADIUS;
+    updateJoy(dx, dy);
   } else if (pointers.size >= 2) {
     const [a, b] = [...pointers.values()];
     const dist = Math.hypot(b.x - a.x, b.y - a.y);
@@ -370,8 +406,9 @@ async function main() {
     updateCamera();
 
     const r = Math.hypot(dx, dy);
-    const radius = Math.min(innerWidth, innerHeight) * 0.47;
-    const input = clamp((r / radius - 0.1) / 0.9, 0, 1);
+    const radius = joyActive ? JOY_RADIUS : Math.min(innerWidth, innerHeight) * 0.47;
+    const dead = joyActive ? 0.16 : 0.10;
+    const input = clamp((r / radius - dead) / (1 - dead), 0, 1);
     if (input > 0) target = azimuth + Math.atan2(dx, dy);
 
     strength += (input - strength) * (1 - Math.exp(-10 * dt));
@@ -398,8 +435,10 @@ async function main() {
 
     mixer.update(dt);
 
-    const nx = clamp(dx / Math.max(1, innerWidth * 0.42), -1, 1);
-    const ny = clamp(dy / Math.max(1, innerHeight * 0.42), -1, 1);
+    const gazeScaleX = joyActive ? JOY_RADIUS : Math.max(1, innerWidth * 0.42);
+    const gazeScaleY = joyActive ? JOY_RADIUS : Math.max(1, innerHeight * 0.42);
+    const nx = clamp(dx / gazeScaleX, -1, 1);
+    const ny = clamp(dy / gazeScaleY, -1, 1);
     const hasPointer = (dx !== 0 || dy !== 0);
     const idleLookX = hasPointer ? nx : 0;
     const idleLookY = hasPointer ? ny : 0;

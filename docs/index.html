@@ -5,11 +5,17 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>DeepSeek-chan</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="style.css?v=wireframe">
+<link rel="stylesheet" href="style.css?v=joy">
 <script type="importmap">{"imports":{"three":"./vendor/three.module.js"}}</script>
 </head>
 <body>
 <canvas id="view"></canvas>
-<script type="module" src="app.js?v=clean"></script>
+<svg id="joy" viewBox="-76 -76 152 152" aria-hidden="true">
+  <circle r="68" class="ring"/>
+  <circle r="18" class="dead"/>
+  <line id="joy-ray" x1="0" y1="0" x2="0" y2="0" class="ray"/>
+  <circle id="joy-knob" cx="0" cy="0" r="10" class="knob"/>
+</svg>
+<script type="module" src="app.js?v=joy"></script>
 </body>
 </html>
