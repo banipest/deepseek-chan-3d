@@ -509,6 +509,84 @@ async function main() {
   window.addEventListener('resize', resize);
   resize();
 
+  const loaderEl = document.getElementById('loader');
+  const loaderArc = document.getElementById('loader-arc');
+  const loaderPct = document.getElementById('loader-pct');
+  const loaderRetry = document.getElementById('loader-retry');
+  const ARC_LEN = 2 * Math.PI * 54;
+  const EXPECTED_BYTES = 3252440;
+
+  function setProgress(ratio) {
+    const p = clamp(ratio, 0, 1);
+    if (loaderArc) loaderArc.style.strokeDashoffset = (ARC_LEN * (1 - p)).toFixed(2);
+    if (loaderPct) loaderPct.textContent = `${Math.round(p * 100)}%`;
+  }
+
+  function getModelUrls() {
+    const localUrl = './deepseek-locomotion.glb?v=expr5big';
+    const host = location.hostname;
+    if (!host || host === 'localhost' || host === '127.0.0.1' || !host.endsWith('github.io')) {
+      return [localUrl];
+    }
+    const jsdMirror = 'https://cdn.jsdmirror.com/gh/banipest/deepseek-chan-3d@main/docs/deepseek-locomotion.glb';
+    const jsDelivr = 'https://cdn.jsdelivr.net/gh/banipest/deepseek-chan-3d@main/docs/deepseek-locomotion.glb';
+    const langs = (navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language || '']).map(s => String(s).toLowerCase());
+    const preferCn = langs.some(l => l === 'zh' || l.startsWith('zh-cn') || l.startsWith('zh-hans'));
+    return preferCn ? [jsdMirror, localUrl, jsDelivr] : [localUrl, jsDelivr, jsdMirror];
+  }
+
+  async function fetchBufferWithProgress(url, timeoutMs = 8000) {
+    const ctrl = new AbortController();
+    let timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    const resetTimer = (ms) => { clearTimeout(timer); timer = setTimeout(() => ctrl.abort(), ms); };
+    try {
+      const res = await fetch(url, { signal: ctrl.signal, mode: 'cors' });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const total = Number(res.headers.get('content-length')) || EXPECTED_BYTES;
+      if (!res.body || !res.body.getReader) {
+        resetTimer(25000);
+        const buf = await res.arrayBuffer();
+        setProgress(0.95);
+        return buf;
+      }
+      const reader = res.body.getReader();
+      const chunks = [];
+      let loaded = 0;
+      while (true) {
+        resetTimer(12000);
+        const { done, value } = await reader.read();
+        if (done) break;
+        chunks.push(value);
+        loaded += value.byteLength;
+        setProgress(Math.min(0.95, loaded / total));
+      }
+      const out = new Uint8Array(loaded);
+      let off = 0;
+      for (const c of chunks) { out.set(c, off); off += c.byteLength; }
+      return out.buffer;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async function loadModelWithFallback(loader) {
+    const urls = getModelUrls();
+    let lastErr;
+    for (const url of urls) {
+      try {
+        setProgress(0);
+        const buffer = await fetchBufferWithProgress(url);
+        const gltf = await loader.parseAsync(buffer, './');
+        setProgress(1);
+        return gltf;
+      } catch (err) {
+        lastErr = err;
+        console.warn('[model-load] fallback from', url, err?.message || err);
+      }
+    }
+    throw lastErr || new Error('Failed to load model');
+  }
+
   let loading = true;
   renderer.setAnimationLoop(now => {
     if (!loading) return;
@@ -521,10 +599,22 @@ async function main() {
   const draco = new DRACOLoader();
   draco.setDecoderPath('./vendor/draco/');
   loader.setDRACOLoader(draco);
-  const gltf = await loader.loadAsync('./deepseek-locomotion.glb?v=expr5big');
+
+  let gltf;
+  while (!gltf) {
+    try {
+      if (loaderEl) loaderEl.classList.remove('error');
+      gltf = await loadModelWithFallback(loader);
+    } catch (err) {
+      console.error('[model-load] all sources failed:', err);
+      if (loaderEl) loaderEl.classList.add('error');
+      await new Promise(resolve => loaderRetry?.addEventListener('click', resolve, { once: true }));
+    }
+  }
   draco.dispose();
 
   loading = false;
+  if (loaderEl) loaderEl.classList.add('done');
   scene.remove(loaderWire);
   loaderWire.geometry.dispose();
   loaderWire.material.dispose();
