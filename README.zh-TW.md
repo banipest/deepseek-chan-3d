@@ -3,7 +3,7 @@
 [English](README.md) | [한국어](README.ko.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [繁體中文](README.zh-TW.md)
 
 **線上體驗：** https://banipest.github.io/deepseek-chan-3d/  
-**製作過程記錄：** [部落格（簡體中文）](https://banipest.com/posts/deepseek-chan-3d/zh/) · [MAKING_OF.md (EN)](MAKING_OF.md)
+**製作過程記錄：** https://banipest.com/posts/deepseek-chan-3d/zh/
 
 <p align="center">
   <a href="https://banipest.github.io/deepseek-chan-3d/">
